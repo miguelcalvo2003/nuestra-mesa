@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Store, Home, Bookmark, Map as MapIcon, BarChart3, Lock, Plus, Pencil, Trash2 } from 'lucide-react'
+import { BookOpen, Store, Home, Bookmark, Map as MapIcon, MapPin, BarChart3, Lock, Plus, Pencil, Trash2 } from 'lucide-react'
 import { db, fmt, personScore } from './lib'
 import { PEOPLE, MOMENTS, TYPES, CRITERIA } from './config'
 import EntryForm from './EntryForm'
 import MapView from './MapView'
 import Stats from './Stats'
-const TABS = [['place','Sitios',Store],['home','En casa',Home],['wish','Wishlist',Bookmark],['map','Mapa',MapIcon],['stats','Cifras',BarChart3]]
+
+const TABS = [['all','General',BookOpen],['place','Sitios',Store],['home','En casa',Home],['wish','Wishlist',Bookmark],['map','Mapa',MapIcon],['stats','Cifras',BarChart3]]
+const KINDS = { place: 'Establecimiento', home: 'Casa', wish: 'Wishlist' }
 const today = () => new Date().toLocaleDateString('sv')
 const SORTS = {
   'Más recientes': (a, b) => (b.date || b.created_at).localeCompare(a.date || a.created_at),
@@ -14,8 +16,38 @@ const SORTS = {
   'Más caros': (a, b) => (b.price ?? -1) - (a.price ?? -1)
 }
 const NONE = { q: '', type: '', moment: '', min: '', max: '', score: '', sort: 'Más recientes' }
+
+function mapsLink(i) {
+  if (i.kind === 'home' || (i.kind === 'wish' && i.wish_target === 'home')) return null
+  if (/^https?:\/\//.test(i.maps_url || '')) return i.maps_url
+  return i.lat != null && i.lng != null ? `https://www.google.com/maps?q=${i.lat},${i.lng}` : null
+}
+
+function Gallery({ photos, name }) {
+  const [index, setIndex] = useState(0)
+  const current = index % photos.length
+  const move = step => setIndex((current + step + photos.length) % photos.length)
+  const arrow = 'absolute top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-card/80 text-2xl leading-none'
+  return <div>
+    <div className="relative">
+      <a href={photos[current]} target="_blank" rel="noreferrer">
+        <img src={photos[current]} alt={name} loading="lazy" className="aspect-[4/3] w-full object-cover" />
+      </a>
+      {photos.length > 1 && <>
+        <button type="button" aria-label="Foto anterior" onClick={() => move(-1)} className={`${arrow} left-2`}>‹</button>
+        <button type="button" aria-label="Foto siguiente" onClick={() => move(1)} className={`${arrow} right-2`}>›</button>
+      </>}
+    </div>
+    {photos.length > 1 && <div className="flex gap-2 overflow-x-auto px-3 pt-2">
+      {photos.map((url, k) => k !== current && <button type="button" key={url} aria-label={`Ver foto ${k + 1}`} onClick={() => setIndex(k)} className="shrink-0">
+        <img src={url} alt="" loading="lazy" className="h-14 w-14 rounded border border-sand object-cover" />
+      </button>)}
+    </div>}
+  </div>
+}
+
 export default function App() {
-  const [items, setItems] = useState([]), [tab, setTab] = useState('place'), [f, setF] = useState(NONE)
+  const [items, setItems] = useState([]), [tab, setTab] = useState('all'), [f, setF] = useState(NONE)
   const [edit, setEdit] = useState(false), [form, setForm] = useState(null), [compact, setCompact] = useState(false), [error, setError] = useState('')
   async function load() {
     const { data, error } = await db.from('entries').select('*')
@@ -41,11 +73,23 @@ export default function App() {
     if (i.photos.length) await db.storage.from('fotos').remove(i.photos.map(u => u.split('/').pop()))
     load()
   }
-  const list = items.filter(i => i.kind === tab
+  const list = items.filter(i => (tab === 'all' || i.kind === tab)
     && `${i.name} ${i.notes} ${i.area}`.toLowerCase().includes(f.q.toLowerCase())
     && (!f.type || i.type === f.type) && (!f.moment || i.moment === f.moment)
     && (!f.min || (i.price != null && i.price >= +f.min)) && (!f.max || (i.price != null && i.price <= +f.max))
     && (!f.score || i.score >= +f.score)).sort(SORTS[f.sort])
+  const meta = i => {
+    const wish = i.kind === 'wish'
+    return [
+      tab === 'all' && KINDS[i.kind],
+      i.type,
+      !wish && i.moment,
+      i.area,
+      wish ? i.platform?.includes('€') && `${i.platform} por persona` : i.platform,
+      !wish && i.date?.split('-').reverse().join('/'),
+      !wish && i.price != null && fmt(i.price) + ' €'
+    ].filter(Boolean).join(', ')
+  }
   const field = (k, props) => <input className="field" value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} {...props} />
   const select = (k, label, opts) => <select className="field" aria-label={label} value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })}>
     {k !== 'sort' && <option value="">{label}</option>}{opts.map(o => <option key={o}>{o}</option>)}</select>
@@ -57,7 +101,7 @@ export default function App() {
     </header>
     <nav className="fixed inset-x-0 bottom-0 z-20 flex justify-around border-t border-sand bg-card pb-[env(safe-area-inset-bottom)] md:static md:mb-5 md:justify-start md:gap-2 md:border-0 md:bg-transparent">
       {TABS.map(([k, label, Icon]) => <button key={k} onClick={() => { setTab(k); setF(NONE) }}
-        className={`flex flex-col items-center gap-1 p-2 text-xs md:flex-row md:text-base ${tab === k ? 'font-bold text-clay' : ''}`}><Icon size={19}/>{label}</button>)}
+        className={`flex flex-col items-center gap-1 px-1 py-2 text-xs md:flex-row md:px-2 md:text-base ${tab === k ? 'font-bold text-clay' : ''}`}><Icon size={19}/>{label}</button>)}
     </nav>
     {error && <p role="alert" className="mb-3 text-clay">{error}</p>}
     {tab === 'map' ? <><p className="mb-2 text-sm"><span className="text-clay">● Visitados</span> <span className="ml-3 text-olive">● Pendientes</span></p>
@@ -72,19 +116,19 @@ export default function App() {
         <button className="ghost justify-center" onClick={() => setCompact(!compact)}>{compact ? 'Ver tarjetas' : 'Ver ranking'}</button>
       </div>
       {!list.length && <p className="py-10 text-center font-serif text-2xl">Aquí aún no hay nada. Añadid una entrada o quitad filtros.</p>}
-      <div className={compact ? 'space-y-2' : 'grid gap-5 sm:grid-cols-2 lg:grid-cols-3'}>{list.map((i, n) => <article key={i.id} className="card">
-        {!compact && i.photos[0] && <img src={i.photos[0]} alt={i.name} loading="lazy" className="aspect-[4/3] w-full object-cover" />}
+      <div className={compact ? 'space-y-2' : 'grid items-start gap-5 sm:grid-cols-2 lg:grid-cols-3'}>{list.map((i, n) => <article key={i.id} className="card">
+        {!compact && i.photos.length > 0 && <Gallery photos={i.photos} name={i.name} />}
         <div className="p-3">
           <div className="flex justify-between gap-2"><h2 className="text-2xl">{compact && `${n + 1}. `}{i.name}</h2>{i.score && <b className="whitespace-nowrap text-clay">★ {fmt(i.score)}</b>}</div>
-          <p className="text-sm text-olive">{[i.type, i.moment, i.area, i.platform, i.date?.split('-').reverse().join('/'), i.price != null && fmt(i.price) + ' €'].filter(Boolean).join(', ')}</p>
+          <p className="text-sm text-olive">{meta(i)}</p>
+          {mapsLink(i) && <a href={mapsLink(i)} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm text-clay underline underline-offset-4"><MapPin size={14}/>Ver en Google Maps</a>}
           {!compact && <details className="mt-2 text-sm"><summary className="cursor-pointer">Notas y desglose</summary>
             <p className="my-2 whitespace-pre-wrap">{i.notes}</p>
             {i.kind !== 'wish' && Object.entries(PEOPLE).map(([who, name]) => <div key={who} className="mb-2"><b>{name}: {fmt(personScore(i.ratings[who], i.kind))}</b>
               {CRITERIA[i.kind].map((c, k) => <div key={c} className="flex justify-between"><span>{c}</span><span>{fmt(i.ratings[who]?.[k] || null)}</span></div>)}</div>)}
-            <div className="flex flex-wrap gap-2">{i.photos.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" className="h-14 w-14 rounded object-cover"/></a>)}</div>
           </details>}
           {edit && <div className="mt-3 flex flex-wrap gap-2">
-            {i.kind === 'wish' && <button className="btn" onClick={() => setForm({ ...i, kind: i.wish_target || 'place', date: today() })}>Marcar como probado</button>}
+            {i.kind === 'wish' && <button className="btn" onClick={() => setForm({ ...i, kind: i.wish_target || 'place', date: today(), platform: '' })}>Marcar como probado</button>}
             <button className="ghost" onClick={() => setForm(i)}><Pencil size={14}/>Editar</button>
             <button className="ghost" onClick={() => remove(i)}><Trash2 size={14}/>Borrar</button></div>}
         </div></article>)}</div>
