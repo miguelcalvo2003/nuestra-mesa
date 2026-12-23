@@ -3,6 +3,9 @@ import { db, upload, coords, totalScore, personScore, fmt } from './lib'
 import { PEOPLE, MOMENTS, TYPES, CRITERIA } from './config'
 import Stars from './Stars'
 import MapView from './MapView'
+
+const RANGES = ['1-10 €','10-20 €','20-30 €','30-40 €','40-50 €','Más de 50 €']
+
 export default function EntryForm({ entry, onClose }) {
   const [f, set] = useState(entry), [busy, setBusy] = useState(false)
   const up = p => set(o => ({ ...o, ...p }))
@@ -21,10 +24,11 @@ export default function EntryForm({ entry, onClose }) {
   }
   async function save(e) {
     e.preventDefault(); setBusy(true)
-    const row = { ...f, date: f.date || null,
+    const row = { ...f,
+      date: wish ? null : f.date || null,
       moment: wish ? null : f.moment,
       price: wish || f.price === '' ? null : f.price,
-      platform: !wish && place && f.platform ? 'Delivery' : '',
+      platform: wish ? (f.platform?.includes('€') ? f.platform : '') : place && f.platform ? 'Delivery' : '',
       score: wish ? null : totalScore(f.ratings || {}, f.kind) }
     const { error } = await db.from('entries').upsert(row).select().single()
     setBusy(false)
@@ -33,6 +37,12 @@ export default function EntryForm({ entry, onClose }) {
   return <div className="fixed inset-0 z-30 overflow-y-auto bg-paper p-4">
     <form onSubmit={save} className="mx-auto max-w-xl space-y-3 pb-10">
       <h2 className="text-3xl">{entry.id ? 'Editar recuerdo' : 'Nuevo recuerdo'}</h2>
+      {!entry.id && <label className="block text-sm">¿Dónde lo guardamos?
+        <select className="field" value={f.kind} onChange={e => up({ kind: e.target.value, platform: '' })}>
+          <option value="place">Establecimiento</option>
+          <option value="home">Casa</option>
+          <option value="wish">Wishlist</option>
+        </select></label>}
       {wish && <label className="block text-sm">¿Qué queréis probar?
         <select className="field" value={f.wish_target || 'place'} onChange={e => up({ wish_target: e.target.value })}>
           <option value="place">Establecimiento</option>
@@ -43,7 +53,8 @@ export default function EntryForm({ entry, onClose }) {
         {!wish && input('date', 'Fecha', { type: 'date', required: true })}
         {!wish && select('moment', 'Momento', MOMENTS)}
         {select('type', 'Tipo de comida', TYPES)}
-        {!wish && input('price', 'Precio total (€)', { type: 'number', min: 0, step: '0.01' })}
+        {wish ? select('platform', 'Precio por persona', RANGES)
+          : input('price', 'Precio total (€)', { type: 'number', min: 0, step: '0.01' })}
       </div>
       {place && <>
         {input('area', 'Barrio o ubicación')}
