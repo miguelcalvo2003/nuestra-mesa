@@ -2,18 +2,27 @@ import { useEffect, useState } from 'react'
 import { BookOpen, Store, Home, Bookmark, Map as MapIcon, MapPin, BarChart3, Lock, Plus, Pencil, Trash2 } from 'lucide-react'
 import { db, fmt, personScore } from './lib'
 import { PEOPLE, MOMENTS, TYPES, CRITERIA } from './config'
-import EntryForm from './EntryForm'
+import EntryForm, { EdenredTag, isDelivery } from './EntryForm'
 import MapView from './MapView'
 import Stats from './Stats'
 
 const TABS = [['all','General',BookOpen],['place','Sitios',Store],['home','En casa',Home],['wish','Wishlist',Bookmark],['map','Mapa',MapIcon],['stats','Cifras',BarChart3]]
-const KINDS = { place: 'Establecimiento', home: 'Casa', wish: 'Wishlist' }
+const KINDS = { place: 'Establecimiento', home: 'Receta', wish: 'Wishlist' }
 const today = () => new Date().toLocaleDateString('sv')
+
+// Precio mínimo y máximo de una entrada. En la wishlist sale del rango, p. ej. "20-30 €"
+function priceBounds(i) {
+  if (i.kind !== 'wish') return i.price == null ? null : [+i.price, +i.price]
+  if (!i.platform?.includes('€')) return null
+  const n = i.platform.match(/\d+/g).map(Number)
+  return i.platform.startsWith('Más') ? [n[0], Infinity] : [n[0], n[n.length - 1]]
+}
+
 const SORTS = {
   'Más recientes': (a, b) => (b.date || b.created_at).localeCompare(a.date || a.created_at),
   'Mejor valorados': (a, b) => (b.score || 0) - (a.score || 0),
-  'Más baratos': (a, b) => (a.price ?? Infinity) - (b.price ?? Infinity),
-  'Más caros': (a, b) => (b.price ?? -1) - (a.price ?? -1)
+  'Más baratos': (a, b) => (priceBounds(a)?.[0] ?? 1e9) - (priceBounds(b)?.[0] ?? 1e9),
+  'Más caros': (a, b) => (priceBounds(b)?.[0] ?? -1) - (priceBounds(a)?.[0] ?? -1)
 }
 const NONE = { q: '', type: '', moment: '', min: '', max: '', score: '', sort: 'Más recientes' }
 
@@ -49,6 +58,7 @@ function Gallery({ photos, name }) {
 export default function App() {
   const [items, setItems] = useState([]), [tab, setTab] = useState('all'), [f, setF] = useState(NONE)
   const [edit, setEdit] = useState(false), [form, setForm] = useState(null), [compact, setCompact] = useState(false), [error, setError] = useState('')
+  const wishTab = tab === 'wish', ranking = compact && !wishTab
   async function load() {
     const { data, error } = await db.from('entries').select('*')
     setError(error ? 'No se pudo cargar el diario. Revisa la conexión y las claves de Supabase.' : '')
@@ -73,19 +83,24 @@ export default function App() {
     if (i.photos.length) await db.storage.from('fotos').remove(i.photos.map(u => u.split('/').pop()))
     load()
   }
-  const list = items.filter(i => (tab === 'all' || i.kind === tab)
-    && `${i.name} ${i.notes} ${i.area}`.toLowerCase().includes(f.q.toLowerCase())
-    && (!f.type || i.type === f.type) && (!f.moment || i.moment === f.moment)
-    && (!f.min || (i.price != null && i.price >= +f.min)) && (!f.max || (i.price != null && i.price <= +f.max))
-    && (!f.score || i.score >= +f.score)).sort(SORTS[f.sort])
+  const list = items.filter(i => {
+    const p = priceBounds(i)
+    return (tab === 'all' || i.kind === tab)
+      && `${i.name} ${i.notes} ${i.area}`.toLowerCase().includes(f.q.toLowerCase())
+      && (!f.type || i.type === f.type) && (!f.moment || i.moment === f.moment)
+      && (!f.min || (p && p[1] >= +f.min)) && (!f.max || (p && p[0] <= +f.max))
+      && (!f.score || i.score >= +f.score)
+  }).sort(SORTS[f.sort])
   const meta = i => {
     const wish = i.kind === 'wish'
+    const recipe = i.kind === 'home' || (wish && i.wish_target === 'home')
     return [
       tab === 'all' && KINDS[i.kind],
       i.type,
       !wish && i.moment,
       i.area,
-      wish ? i.platform?.includes('€') && `${i.platform} por persona` : i.platform,
+      !recipe && isDelivery(i) && 'Delivery',
+      wish && i.platform?.includes('€') && `${i.platform} por persona`,
       !wish && i.date?.split('-').reverse().join('/'),
       !wish && i.price != null && fmt(i.price) + ' €'
     ].filter(Boolean).join(', ')
@@ -111,18 +126,21 @@ export default function App() {
       <div className="my-2 flex gap-2 overflow-x-auto">{TYPES.map(t => <button key={t} onClick={() => setF({ ...f, type: f.type === t ? '' : t })}
         className={`ghost shrink-0 ${f.type === t ? '!bg-olive text-card' : ''}`}>{t}</button>)}</div>
       <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-5">
-        {select('moment', 'Momento', MOMENTS)}{field('min', { type: 'number', placeholder: 'Desde €' })}{field('max', { type: 'number', placeholder: 'Hasta €' })}
-        {select('score', 'Nota mínima', ['3','3.5','4','4.5','5'])}{select('sort', 'Ordenar', Object.keys(SORTS))}
-        <button className="ghost justify-center" onClick={() => setCompact(!compact)}>{compact ? 'Ver tarjetas' : 'Ver ranking'}</button>
+        {!wishTab && select('moment', 'Momento', MOMENTS)}
+        {field('min', { type: 'number', placeholder: 'Desde €' })}{field('max', { type: 'number', placeholder: 'Hasta €' })}
+        {!wishTab && select('score', 'Nota mínima', ['3','3.5','4','4.5','5'])}
+        {select('sort', 'Ordenar', Object.keys(SORTS))}
+        {!wishTab && <button className="ghost justify-center" onClick={() => setCompact(!compact)}>{compact ? 'Ver tarjetas' : 'Ver ranking'}</button>}
       </div>
       {!list.length && <p className="py-10 text-center font-serif text-2xl">Aquí aún no hay nada. Añadid una entrada o quitad filtros.</p>}
-      <div className={compact ? 'space-y-2' : 'grid items-start gap-5 sm:grid-cols-2 lg:grid-cols-3'}>{list.map((i, n) => <article key={i.id} className="card">
-        {!compact && i.photos.length > 0 && <Gallery photos={i.photos} name={i.name} />}
+      <div className={ranking ? 'space-y-2' : 'grid items-start gap-5 sm:grid-cols-2 lg:grid-cols-3'}>{list.map((i, n) => <article key={i.id} className="card">
+        {!ranking && i.photos.length > 0 && <Gallery photos={i.photos} name={i.name} />}
         <div className="p-3">
-          <div className="flex justify-between gap-2"><h2 className="text-2xl">{compact && `${n + 1}. `}{i.name}</h2>{i.score && <b className="whitespace-nowrap text-clay">★ {fmt(i.score)}</b>}</div>
+          <div className="flex justify-between gap-2"><h2 className="text-2xl">{ranking && `${n + 1}. `}{i.name}</h2>{i.score && <b className="whitespace-nowrap text-clay">★ {fmt(i.score)}</b>}</div>
           <p className="text-sm text-olive">{meta(i)}</p>
+          {i.ratings?.edenred && i.kind !== 'home' && !(i.kind === 'wish' && i.wish_target === 'home') && <p className="mt-1 text-sm"><EdenredTag /></p>}
           {mapsLink(i) && <a href={mapsLink(i)} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm text-clay underline underline-offset-4"><MapPin size={14}/>Ver en Google Maps</a>}
-          {!compact && <details className="mt-2 text-sm"><summary className="cursor-pointer">Notas y desglose</summary>
+          {!ranking && <details className="mt-2 text-sm"><summary className="cursor-pointer">Notas y desglose</summary>
             <p className="my-2 whitespace-pre-wrap">{i.notes}</p>
             {i.kind !== 'wish' && Object.entries(PEOPLE).map(([who, name]) => <div key={who} className="mb-2"><b>{name}: {fmt(personScore(i.ratings[who], i.kind))}</b>
               {CRITERIA[i.kind].map((c, k) => <div key={c} className="flex justify-between"><span>{c}</span><span>{fmt(i.ratings[who]?.[k] || null)}</span></div>)}</div>)}
