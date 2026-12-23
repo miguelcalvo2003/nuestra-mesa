@@ -6,6 +6,15 @@ import MapView from './MapView'
 
 const RANGES = ['1-10 €','10-20 €','20-30 €','30-40 €','40-50 €','Más de 50 €']
 
+export const isDelivery = e => e.ratings?.delivery ?? (!!e.platform && !e.platform.includes('€'))
+
+export function EdenredTag() {
+  return <span className="inline-flex items-center gap-1">
+    <img src="/edenred.png" alt="" className="h-4 w-4 object-contain" onError={e => { e.currentTarget.style.display = 'none' }} />
+    Edenred
+  </span>
+}
+
 export default function EntryForm({ entry, onClose }) {
   const [f, set] = useState(entry), [busy, setBusy] = useState(false)
   const up = p => set(o => ({ ...o, ...p }))
@@ -16,6 +25,10 @@ export default function EntryForm({ entry, onClose }) {
     <select className="field" value={f[key] || ''} onChange={e => up({ [key]: e.target.value })}>
       <option value="">Elegir</option>{list.map(x => <option key={x}>{x}</option>)}</select></label>
   const rate = (who, key, v) => up({ ratings: { ...f.ratings, [who]: { ...f.ratings?.[who], [key]: v } } })
+  const flag = (key, value) => set(o => ({ ...o, ratings: { ...o.ratings, [key]: value } }))
+  const check = (key, checked, label) => <label className="flex items-center gap-2 text-sm">
+    <input type="checkbox" className="h-5 w-5 accent-clay" checked={!!checked} onChange={e => flag(key, e.target.checked)} />
+    {label}</label>
   async function photos(e) {
     setBusy(true)
     try { for (const file of e.target.files) { const url = await upload(file); set(o => ({ ...o, photos: [...(o.photos || []), url] })) } }
@@ -24,11 +37,13 @@ export default function EntryForm({ entry, onClose }) {
   }
   async function save(e) {
     e.preventDefault(); setBusy(true)
+    const delivery = place && !!isDelivery(f)
     const row = { ...f,
       date: wish ? null : f.date || null,
       moment: wish ? null : f.moment,
       price: wish || f.price === '' ? null : f.price,
-      platform: wish ? (f.platform?.includes('€') ? f.platform : '') : place && f.platform ? 'Delivery' : '',
+      platform: wish ? (f.platform?.includes('€') ? f.platform : '') : delivery ? 'Delivery' : '',
+      ratings: { ...f.ratings, delivery, edenred: place && !!f.ratings?.edenred },
       score: wish ? null : totalScore(f.ratings || {}, f.kind) }
     const { error } = await db.from('entries').upsert(row).select().single()
     setBusy(false)
@@ -58,11 +73,10 @@ export default function EntryForm({ entry, onClose }) {
       </div>
       {place && <>
         {input('area', 'Barrio o ubicación')}
-        {!wish && <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" className="h-5 w-5 accent-clay" checked={!!f.platform}
-            onChange={e => up({ platform: e.target.checked ? 'Delivery' : '' })} />
-          ¿Fue delivery?
-        </label>}
+        <div className="flex flex-wrap gap-5">
+          {check('delivery', isDelivery(f), '¿Fue delivery?'.replace(wish ? 'Fue' : '', wish ? 'Es' : ''))}
+          {check('edenred', f.ratings?.edenred, <EdenredTag />)}
+        </div>
         {input('maps_url', 'Enlace de Google Maps', { type: 'url', onChange: e => up({ maps_url: e.target.value, ...coords(e.target.value) }) })}
         <p className="text-sm">{f.lat != null ? 'Punto marcado.' : 'Toca el mapa para marcar el punto.'}</p>
         <MapView point={f} onPick={up} className="h-56" />
