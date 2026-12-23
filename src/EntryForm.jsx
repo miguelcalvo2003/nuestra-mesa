@@ -21,7 +21,10 @@ export default function EntryForm({ entry, onClose }) {
   }
   async function save(e) {
     e.preventDefault(); setBusy(true)
-    const row = { ...f, price: f.price === '' ? null : f.price, date: f.date || null,
+    const row = { ...f, date: f.date || null,
+      moment: wish ? null : f.moment,
+      price: wish || f.price === '' ? null : f.price,
+      platform: !wish && place && f.platform ? 'Delivery' : '',
       score: wish ? null : totalScore(f.ratings || {}, f.kind) }
     const { error } = await db.from('entries').upsert(row).select().single()
     setBusy(false)
@@ -30,15 +33,25 @@ export default function EntryForm({ entry, onClose }) {
   return <div className="fixed inset-0 z-30 overflow-y-auto bg-paper p-4">
     <form onSubmit={save} className="mx-auto max-w-xl space-y-3 pb-10">
       <h2 className="text-3xl">{entry.id ? 'Editar recuerdo' : 'Nuevo recuerdo'}</h2>
-      {wish && select('wish_target', '¿Sitio (place) o receta (home)?', ['place','home'])}
+      {wish && <label className="block text-sm">¿Qué queréis probar?
+        <select className="field" value={f.wish_target || 'place'} onChange={e => up({ wish_target: e.target.value })}>
+          <option value="place">Establecimiento</option>
+          <option value="home">Casa</option>
+        </select></label>}
       {input('name', place ? 'Sitio o plato' : 'Plato', { required: true })}
       <div className="grid grid-cols-2 gap-3">
         {!wish && input('date', 'Fecha', { type: 'date', required: true })}
-        {select('moment', 'Momento', MOMENTS)}{select('type', 'Tipo de comida', TYPES)}
-        {input('price', 'Precio total (€)', { type: 'number', min: 0, step: '0.01' })}
+        {!wish && select('moment', 'Momento', MOMENTS)}
+        {select('type', 'Tipo de comida', TYPES)}
+        {!wish && input('price', 'Precio total (€)', { type: 'number', min: 0, step: '0.01' })}
       </div>
       {place && <>
-        {input('area', 'Barrio o ubicación')}{select('platform', 'Delivery', ['Uber Eats','Glovo','Just Eat','Otro'])}
+        {input('area', 'Barrio o ubicación')}
+        {!wish && <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="h-5 w-5 accent-clay" checked={!!f.platform}
+            onChange={e => up({ platform: e.target.checked ? 'Delivery' : '' })} />
+          ¿Fue delivery?
+        </label>}
         {input('maps_url', 'Enlace de Google Maps', { type: 'url', onChange: e => up({ maps_url: e.target.value, ...coords(e.target.value) }) })}
         <p className="text-sm">{f.lat != null ? 'Punto marcado.' : 'Toca el mapa para marcar el punto.'}</p>
         <MapView point={f} onPick={up} className="h-56" />
