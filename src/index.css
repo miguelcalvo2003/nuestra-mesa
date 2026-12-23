@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@theme {
+  --color-paper:#FAF6F0; --color-card:#FFFDF9; --color-sand:#E6DDD0; --color-ink:#2B241E;
+  --color-clay:#9E4A3E; --color-olive:#6B7A5E;
+  --font-serif:"Cormorant Garamond",Georgia,serif; --font-sans:"DM Sans",system-ui,sans-serif;
+}
+body{@apply bg-paper text-ink font-sans}
+h1,h2,h3{@apply font-serif font-bold leading-tight}
+@layer components{
+  .field{@apply w-full min-w-0 bg-card border border-sand rounded-md px-3 py-2 text-base}
+  .btn{@apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 bg-clay text-card font-medium disabled:opacity-50}
+  .ghost{@apply inline-flex items-center gap-1 rounded-full px-3 py-1.5 border border-sand bg-card text-sm}
+  .card{@apply bg-card border border-sand rounded-lg overflow-hidden}
+}

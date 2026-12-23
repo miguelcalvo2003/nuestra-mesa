@@ -1,0 +1,61 @@
+import { useState } from 'react'
+import { db, upload, coords, totalScore, personScore, fmt } from './lib'
+import { PEOPLE, MOMENTS, TYPES, CRITERIA } from './config'
+import Stars from './Stars'
+import MapView from './MapView'
+export default function EntryForm({ entry, onClose }) {
+  const [f, set] = useState(entry), [busy, setBusy] = useState(false)
+  const up = p => set(o => ({ ...o, ...p }))
+  const wish = f.kind === 'wish', place = (wish ? f.wish_target : f.kind) === 'place'
+  const input = (key, label, props) => <label className="block text-sm">{label}
+    <input className="field" value={f[key] ?? ''} onChange={e => up({ [key]: e.target.value })} {...props} /></label>
+  const select = (key, label, list) => <label className="block text-sm">{label}
+    <select className="field" value={f[key] || ''} onChange={e => up({ [key]: e.target.value })}>
+      <option value="">Elegir</option>{list.map(x => <option key={x}>{x}</option>)}</select></label>
+  const rate = (who, key, v) => up({ ratings: { ...f.ratings, [who]: { ...f.ratings?.[who], [key]: v } } })
+  async function photos(e) {
+    setBusy(true)
+    try { for (const file of e.target.files) { const url = await upload(file); set(o => ({ ...o, photos: [...(o.photos || []), url] })) } }
+    catch (err) { alert('No se pudo subir la foto: ' + err.message) }
+    setBusy(false)
+  }
+  async function save(e) {
+    e.preventDefault(); setBusy(true)
+    const row = { ...f, price: f.price === '' ? null : f.price, date: f.date || null,
+      score: wish ? null : totalScore(f.ratings || {}, f.kind) }
+    const { error } = await db.from('entries').upsert(row).select().single()
+    setBusy(false)
+    error ? alert('No se pudo guardar: ' + error.message) : onClose()
+  }
+  return <div className="fixed inset-0 z-30 overflow-y-auto bg-paper p-4">
+    <form onSubmit={save} className="mx-auto max-w-xl space-y-3 pb-10">
+      <h2 className="text-3xl">{entry.id ? 'Editar recuerdo' : 'Nuevo recuerdo'}</h2>
+      {wish && select('wish_target', '¿Sitio (place) o receta (home)?', ['place','home'])}
+      {input('name', place ? 'Sitio o plato' : 'Plato', { required: true })}
+      <div className="grid grid-cols-2 gap-3">
+        {!wish && input('date', 'Fecha', { type: 'date', required: true })}
+        {select('moment', 'Momento', MOMENTS)}{select('type', 'Tipo de comida', TYPES)}
+        {input('price', 'Precio total (€)', { type: 'number', min: 0, step: '0.01' })}
+      </div>
+      {place && <>
+        {input('area', 'Barrio o ubicación')}{select('platform', 'Delivery', ['Uber Eats','Glovo','Just Eat','Otro'])}
+        {input('maps_url', 'Enlace de Google Maps', { type: 'url', onChange: e => up({ maps_url: e.target.value, ...coords(e.target.value) }) })}
+        <p className="text-sm">{f.lat != null ? 'Punto marcado.' : 'Toca el mapa para marcar el punto.'}</p>
+        <MapView point={f} onPick={up} className="h-56" />
+      </>}
+      <label className="block text-sm">Fotos (la primera es la principal)<input type="file" accept="image/*" multiple onChange={photos} className="field" /></label>
+      <div className="flex flex-wrap gap-2">{f.photos?.map(u => <button type="button" key={u} className="relative" aria-label="Quitar foto"
+        onClick={() => up({ photos: f.photos.filter(x => x !== u) })}><img src={u} alt="" className="h-20 w-20 rounded object-cover" /><span className="absolute right-1 top-0 rounded bg-card px-1">×</span></button>)}</div>
+      {!wish && Object.entries(PEOPLE).map(([who, name]) => <div key={who} className="card p-3">
+        <div className="flex items-center justify-between"><h3 className="text-xl">{name}: {fmt(personScore(f.ratings?.[who], f.kind))}</h3>
+          <Stars label={`Nota global de ${name}`} value={personScore(f.ratings?.[who], f.kind) || 0} onChange={v => rate(who, 'manual', v)} /></div>
+        <details className="text-sm"><summary className="cursor-pointer text-olive">Por categorías</summary>
+          {CRITERIA[f.kind].map((c, i) => <div key={c} className="flex justify-between py-1">{c}
+            <Stars label={c} value={f.ratings?.[who]?.[i] || 0} onChange={v => rate(who, i, v)} /></div>)}
+          <button type="button" className="ghost" onClick={() => rate(who, 'manual', 0)}>Calcular nota con las categorías</button>
+        </details></div>)}
+      <label className="block text-sm">Notas<textarea className="field" rows="3" value={f.notes || ''} onChange={e => up({ notes: e.target.value })} /></label>
+      <div className="flex gap-2"><button className="btn flex-1" disabled={busy}>{busy ? 'Un momento…' : 'Guardar'}</button>
+        <button type="button" className="ghost" onClick={onClose}>Cancelar</button></div>
+    </form></div>
+}
