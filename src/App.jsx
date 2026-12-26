@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, Store, Home, Bookmark, Map as MapIcon, MapPin, BarChart3, Lock, Plus, Pencil, Trash2 } from 'lucide-react'
 import { db, fmt, personScore } from './lib'
-import { PEOPLE, MOMENTS, TYPES, CRITERIA } from './config'
-import EntryForm, { EdenredTag, isDelivery } from './EntryForm'
+import { PEOPLE, MOMENTS, TYPES, CRITERIA, TAGS, typeLabel } from './config'
+import EntryForm, { Tag, hasTag } from './EntryForm'
+import Gallery from './Gallery'
 import MapView from './MapView'
 import Stats from './Stats'
 
@@ -10,21 +11,19 @@ const TABS = [['all','General',BookOpen],['place','Sitios',Store],['home','En ca
 const KINDS = { place: 'Establecimiento', home: 'Receta', wish: 'Wishlist' }
 const today = () => new Date().toLocaleDateString('sv')
 
-// Precio mínimo y máximo de una entrada. En la wishlist sale del rango, p. ej. "20-30 €"
 function priceBounds(i) {
   if (i.kind !== 'wish') return i.price == null ? null : [+i.price, +i.price]
   if (!i.platform?.includes('€')) return null
   const n = i.platform.match(/\d+/g).map(Number)
   return i.platform.startsWith('Más') ? [n[0], Infinity] : [n[0], n[n.length - 1]]
 }
-
 const SORTS = {
   'Más recientes': (a, b) => (b.date || b.created_at).localeCompare(a.date || a.created_at),
   'Mejor valorados': (a, b) => (b.score || 0) - (a.score || 0),
   'Más baratos': (a, b) => (priceBounds(a)?.[0] ?? 1e9) - (priceBounds(b)?.[0] ?? 1e9),
   'Más caros': (a, b) => (priceBounds(b)?.[0] ?? -1) - (priceBounds(a)?.[0] ?? -1)
 }
-const NONE = { q: '', type: '', moment: '', min: '', max: '', score: '', sort: 'Más recientes' }
+const NONE = { q: '', type: '', moment: '', min: '', max: '', score: '', sort: 'Más recientes', tags: [] }
 
 function mapsLink(i) {
   if (i.kind === 'home' || (i.kind === 'wish' && i.wish_target === 'home')) return null
@@ -32,37 +31,15 @@ function mapsLink(i) {
   return i.lat != null && i.lng != null ? `https://www.google.com/maps?q=${i.lat},${i.lng}` : null
 }
 
-function Gallery({ photos, name }) {
-  const [index, setIndex] = useState(0)
-  const current = index % photos.length
-  const move = step => setIndex((current + step + photos.length) % photos.length)
-  const arrow = 'absolute top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-card/80 text-2xl leading-none'
-  return <div>
-    <div className="relative">
-      <a href={photos[current]} target="_blank" rel="noreferrer">
-        <img src={photos[current]} alt={name} loading="lazy" className="aspect-[4/3] w-full object-cover" />
-      </a>
-      {photos.length > 1 && <>
-        <button type="button" aria-label="Foto anterior" onClick={() => move(-1)} className={`${arrow} left-2`}>‹</button>
-        <button type="button" aria-label="Foto siguiente" onClick={() => move(1)} className={`${arrow} right-2`}>›</button>
-      </>}
-    </div>
-    {photos.length > 1 && <div className="flex gap-2 overflow-x-auto px-3 pt-2">
-      {photos.map((url, k) => k !== current && <button type="button" key={url} aria-label={`Ver foto ${k + 1}`} onClick={() => setIndex(k)} className="shrink-0">
-        <img src={url} alt="" loading="lazy" className="h-14 w-14 rounded border border-sand object-cover" />
-      </button>)}
-    </div>}
-  </div>
-}
-
 export default function App() {
   const [items, setItems] = useState([]), [tab, setTab] = useState('all'), [f, setF] = useState(NONE)
   const [edit, setEdit] = useState(false), [form, setForm] = useState(null), [compact, setCompact] = useState(false), [error, setError] = useState('')
-  const wishTab = tab === 'wish', ranking = compact && !wishTab
+  const wishTab = tab === 'wish', canRank = tab === 'place' || tab === 'home', ranking = compact && canRank
+
   async function load() {
     const { data, error } = await db.from('entries').select('*')
     setError(error ? 'No se pudo cargar el diario. Revisa la conexión y las claves de Supabase.' : '')
-    if (data) setItems(data)
+    if (data) setItems(data.map(i => i.type === 'Hamburguesa' ? { ...i, type: 'Americana' } : i))
   }
   useEffect(() => {
     load(); db.rpc('check_pin').then(r => setEdit(r.data === true))
@@ -83,6 +60,7 @@ export default function App() {
     if (i.photos.length) await db.storage.from('fotos').remove(i.photos.map(u => u.split('/').pop()))
     load()
   }
+
   const list = items.filter(i => {
     const p = priceBounds(i)
     return (tab === 'all' || i.kind === tab)
@@ -90,24 +68,27 @@ export default function App() {
       && (!f.type || i.type === f.type) && (!f.moment || i.moment === f.moment)
       && (!f.min || (p && p[1] >= +f.min)) && (!f.max || (p && p[0] <= +f.max))
       && (!f.score || i.score >= +f.score)
+      && f.tags.every(key => hasTag(i, key))
   }).sort(SORTS[f.sort])
+
   const meta = i => {
     const wish = i.kind === 'wish'
-    const recipe = i.kind === 'home' || (wish && i.wish_target === 'home')
     return [
       tab === 'all' && KINDS[i.kind],
-      i.type,
+      typeLabel(i.type),
       !wish && i.moment,
       i.area,
-      !recipe && isDelivery(i) && 'Delivery',
       wish && i.platform?.includes('€') && `${i.platform} por persona`,
       !wish && i.date?.split('-').reverse().join('/'),
       !wish && i.price != null && fmt(i.price) + ' €'
     ].filter(Boolean).join(', ')
   }
+  const toggleTag = key => setF({ ...f, tags: f.tags.includes(key) ? f.tags.filter(k => k !== key) : [...f.tags, key] })
+  const chip = on => `ghost shrink-0 ${on ? '!bg-olive text-card' : ''}`
   const field = (k, props) => <input className="field" value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} {...props} />
   const select = (k, label, opts) => <select className="field" aria-label={label} value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })}>
     {k !== 'sort' && <option value="">{label}</option>}{opts.map(o => <option key={o}>{o}</option>)}</select>
+
   return <div className="mx-auto max-w-5xl px-4 pt-[calc(env(safe-area-inset-top)+1rem)] pb-28 md:pb-10">
     <header className="mb-5 flex items-center justify-between border-b-4 border-double border-sand pb-3">
       <h1 className="text-4xl">Nuestra mesa</h1>
@@ -121,16 +102,18 @@ export default function App() {
     {error && <p role="alert" className="mb-3 text-clay">{error}</p>}
     {tab === 'map' ? <><p className="mb-2 text-sm"><span className="text-clay">● Visitados</span> <span className="ml-3 text-olive">● Pendientes</span></p>
       <MapView items={items.filter(i => i.kind === 'place' || (i.kind === 'wish' && i.wish_target === 'place'))} /></>
-    : tab === 'stats' ? <Stats items={items} /> : <>
+    : tab === 'stats' ? <Stats items={items.map(i => ({ ...i, type: typeLabel(i.type) }))} /> : <>
       {field('q', { type: 'search', placeholder: 'Buscar plato, sitio o nota' })}
-      <div className="my-2 flex gap-2 overflow-x-auto">{TYPES.map(t => <button key={t} onClick={() => setF({ ...f, type: f.type === t ? '' : t })}
-        className={`ghost shrink-0 ${f.type === t ? '!bg-olive text-card' : ''}`}>{t}</button>)}</div>
+      <div className="my-2 flex gap-2 overflow-x-auto">{TYPES.map(t => <button key={t} title={t} aria-label={t} aria-pressed={f.type === t}
+        onClick={() => setF({ ...f, type: f.type === t ? '' : t })} className={chip(f.type === t)}>{typeLabel(t)}</button>)}</div>
+      {tab !== 'home' && <div className="mb-2 flex gap-2 overflow-x-auto">{TAGS.map(t => <button key={t.key} aria-pressed={f.tags.includes(t.key)}
+        onClick={() => toggleTag(t.key)} className={chip(f.tags.includes(t.key))}><Tag tag={t} /></button>)}</div>}
       <div className="mb-4 grid grid-cols-2 gap-2 md:grid-cols-5">
         {!wishTab && select('moment', 'Momento', MOMENTS)}
         {field('min', { type: 'number', placeholder: 'Desde €' })}{field('max', { type: 'number', placeholder: 'Hasta €' })}
         {!wishTab && select('score', 'Nota mínima', ['3','3.5','4','4.5','5'])}
         {select('sort', 'Ordenar', Object.keys(SORTS))}
-        {!wishTab && <button className="ghost justify-center" onClick={() => setCompact(!compact)}>{compact ? 'Ver tarjetas' : 'Ver ranking'}</button>}
+        {canRank && <button className="ghost justify-center" onClick={() => setCompact(!compact)}>{compact ? 'Ver tarjetas' : 'Ver ranking'}</button>}
       </div>
       {!list.length && <p className="py-10 text-center font-serif text-2xl">Aquí aún no hay nada. Añadid una entrada o quitad filtros.</p>}
       <div className={ranking ? 'space-y-2' : 'grid items-start gap-5 sm:grid-cols-2 lg:grid-cols-3'}>{list.map((i, n) => <article key={i.id} className="card">
@@ -138,7 +121,7 @@ export default function App() {
         <div className="p-3">
           <div className="flex justify-between gap-2"><h2 className="text-2xl">{ranking && `${n + 1}. `}{i.name}</h2>{i.score && <b className="whitespace-nowrap text-clay">★ {fmt(i.score)}</b>}</div>
           <p className="text-sm text-olive">{meta(i)}</p>
-          {i.ratings?.edenred && i.kind !== 'home' && !(i.kind === 'wish' && i.wish_target === 'home') && <p className="mt-1 text-sm"><EdenredTag /></p>}
+          <div className="mt-1 flex flex-wrap gap-x-3 text-sm">{TAGS.filter(t => hasTag(i, t.key)).map(t => <Tag key={t.key} tag={t} />)}</div>
           {mapsLink(i) && <a href={mapsLink(i)} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm text-clay underline underline-offset-4"><MapPin size={14}/>Ver en Google Maps</a>}
           {!ranking && <details className="mt-2 text-sm"><summary className="cursor-pointer">Notas y desglose</summary>
             <p className="my-2 whitespace-pre-wrap">{i.notes}</p>
